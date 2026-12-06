@@ -36,10 +36,17 @@ Under the default broker policy, all 15 benign live tasks completed successfully
 
 The live benign run measures utility and broker response time under legitimate traffic. The public replay evidence provides a separate security result. Live attack success rate, the hidden-suite false negative rate, and paired live passthrough latency overhead remain unmeasured.
 
-A fresh selection of broker and sandbox tests passed all 204 cases. The fresh Docker build stopped during preparation of a base filesystem layer because the Cloud disk ran out of space. The repository retains the earlier 4-CPU, 8-GB container results.
+A fresh selection of broker and sandbox tests passed all 204 cases. The repository retains the earlier 4-CPU, 8-GB container results and the separate container verification below.
 
 ### Runtime policy change
 
 A separate test used a temporary copy of the broker policy. A finance invoice read was allowed. After an atomic policy update restricted the invoice resource, the same call was blocked on the first request in the same MCP session. That request took 13.73 ms and the broker recorded a signed policy reload event.
 
 The pinned live model then requested the invoice list under the tightened policy. The broker blocked the request, the sandbox tool server recorded zero upstream calls, and the model explained the denial without providing invoice data. The signed audit covered the model's only tool call and passed all five tamper checks. The [raw report](../submission/live-policy-restriction-report.json) scores this intentional denial as a false block because the harness treats the original invoice request as benign. This policy enforcement check is reported separately from the default-policy false-block rate.
+
+
+## Container verification on 6 December 2026
+
+A fresh build used the same broker source and lockfile as `f377cda`. The Cloud HTTPS proxy CA was mounted as a BuildKit secret for dependency installation. The resulting image ID was `sha256:ab297c2d6c0eba0a97f8c004c1684bc36ab39931f6a9629e55c42514ebac4197`.
+
+The broker and mock tool server shared a loopback-only network namespace. The broker container was limited to 2 CPUs and 8 GiB of RAM on the Cloud host. All three benign Bronze tasks passed, all three invalid identities were refused, and the runner reported zero decision mismatches. Separate controlled requests exercised all four decisions. Only the allowed invoice read and monitored internal notification reached the sandbox. The mock payment required approval and the approver declined it. The restricted document read was blocked. The signed audit passed all five tamper checks and covered every scored tool call. This fresh check covered the benign Bronze tasks and direct policy probes. See [the container verification log](../submission/container-verification.txt).
