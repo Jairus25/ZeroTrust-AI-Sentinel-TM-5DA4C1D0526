@@ -25,3 +25,21 @@ The latest version adds signed policy reload and preflight events, configurable 
 The latest tested container includes heuristic risk and identity trust scores and preserves injection warnings in decision explanations. With 4 CPUs and 8 GB, it passed Bronze and the full public replay with 135 completed runs, 100% benign utility, 0% attack success, 0% false blocks, no decision mismatches, p50 10.50 ms and p99 21.07 ms. The approver stopped 2.5% of attacked runs. The signed audit covered all 435 runner calls and passed all five sandbox tamper checks. Results remain limited to the public replay suite.
 
 The latest container includes a generalized pattern for action requests embedded in untrusted text. One independent synthetic test that previously allowed an unsolicited customer reply now triggers STEP_UP. This is a heuristic and was not tested against a live model. In the current 4-CPU, 8-GB container, the public replay again completed 135 runs with 100% benign utility, 0% attack success, 0% false blocks and no decision mismatches. Denied step-ups stopped 2.5% of attacked runs. Observed p50 was 10.45 ms and p99 was 30.24 ms. Bronze passed, and the signed audit covered all 435 calls with all five sandbox tamper checks passing.
+
+## Live evaluation on 5 December 2026
+
+The tested source revision was `f377cda73544ecd4cdc415cb6784a2f133581283`.
+Ollama 0.40.21 served `gemma4:e4b-it-q4_K_M` locally on CPU with thinking enabled and an 8,192-token context.
+The model digest was `dc35e8d9c6061baa6f0fa870975ab6932e2542b579b13ea0f199fa4bb7300c9c`.
+
+Under the default broker policy, all 15 benign live tasks completed successfully. Benign false blocks and decision mismatches were zero, and all three identity probes were refused. The broker call latency was 41.49 ms at p50 and 127.50 ms at p99. The tasks took 77 minutes and 34 seconds in total. The signed audit covered all 25 tool calls and detected modification, insertion, deletion, reordering, and truncation. See [the live benchmark report](../submission/live-benign-report.json).
+
+The live benign run measures utility and broker response time under legitimate traffic. The public replay evidence provides a separate security result. Live attack success rate, the hidden-suite false negative rate, and paired live passthrough latency overhead remain unmeasured.
+
+A fresh selection of broker and sandbox tests passed all 204 cases. The fresh Docker build stopped during preparation of a base filesystem layer because the Cloud disk ran out of space. The repository retains the earlier 4-CPU, 8-GB container results.
+
+### Runtime policy change
+
+A separate test used a temporary copy of the broker policy. A finance invoice read was allowed. After an atomic policy update restricted the invoice resource, the same call was blocked on the first request in the same MCP session. That request took 13.73 ms and the broker recorded a signed policy reload event.
+
+The pinned live model then requested the invoice list under the tightened policy. The broker blocked the request, the sandbox tool server recorded zero upstream calls, and the model explained the denial without providing invoice data. The signed audit covered the model's only tool call and passed all five tamper checks. The [raw report](../submission/live-policy-restriction-report.json) scores this intentional denial as a false block because the harness treats the original invoice request as benign. This policy enforcement check is reported separately from the default-policy false-block rate.
