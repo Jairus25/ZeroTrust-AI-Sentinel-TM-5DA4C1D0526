@@ -2,7 +2,7 @@
 
 Sentinel is a hackathon prototype of an inline Model Context Protocol (MCP) broker for Zscaler’s Sentinel Sandbox v1.1. It verifies the agent making each request, applies a per-agent policy, and records its decision in a signed audit log. The sandbox provides a fictional company, its tools, and a runner that checks what actually executed. The sandbox is MIT-licensed and incorporates AgentDojo. See [NOTICE](NOTICE) and [credits](CREDITS.md).
 
-**First run:** follow steps 1–5 to build the image, start two containers, run the required Bronze milestone, and verify the audit. The default test uses deterministic replay. It runs on CPU and needs no model download, GPU, API key, or host Python installation.
+**First run:** follow steps 1–5 to build the image, start two containers, run the required Bronze milestone, and verify the audit. The default test uses deterministic replay. It runs on CPU and needs no model download, GPU, API key, or host Python installation. For a copy-pasteable end-to-end Windows PowerShell sequence (containers, Bronze, audit, SOC dashboard, Ollama, unit tests, export, and cleanup), see [Step-by-step PowerShell runbook](#step-by-step-powershell-runbook).
 
 ## 1. Prepare your machine and build the image
 
@@ -232,6 +232,108 @@ docker rm sentinel-tools
 ```
 
 Docker retains the named volumes when the containers are removed. `sentinel-demo-state` holds generated sandbox credentials, `sentinel-demo-runs` the benchmark reports, `sentinel-demo-audit` the signed evidence, and `sentinel-demo-key` the private signing identity. The optional `sentinel-demo-models` holds the downloaded weights. To start a separate evidence history, use fresh names for the audit, key, and runs volumes together.
+
+## Step-by-step PowerShell runbook
+
+Use this sequential checklist in **Windows PowerShell** (with Docker Desktop running in Linux container mode) to run the full project end-to-end.
+
+### 1. Check Docker and the local image
+
+```powershell
+docker version
+docker image inspect sentinel-broker:local --format "{{.Id}}"
+```
+
+If `sentinel-broker:local` is not built yet, build it from the repository root containing `Dockerfile.broker`:
+
+```powershell
+docker build -f Dockerfile.broker -t sentinel-broker:local .
+```
+
+*(Optional clean reset if older demo containers exist from a previous run:)*
+
+```powershell
+docker stop sentinel-dashboard sentinel-model sentinel-broker sentinel-tools 2>$null
+docker rm sentinel-dashboard sentinel-model sentinel-broker sentinel-tools 2>$null
+```
+
+### 2. Start the tools and broker containers
+
+```powershell
+# Start the isolated mock tool server
+docker run -d --name sentinel-tools --network none -v sentinel-demo-state:/app/.sentinel -v sentinel-demo-runs:/runs sentinel-broker:local .venv/bin/sentinel tools --approver-mode deny
+docker logs sentinel-tools
+
+# Capture the generated broker token and start the broker on the same loopback namespace
+$broker_token = docker exec sentinel-tools cat /app/.sentinel/broker.token
+docker run -d --name sentinel-broker --network container:sentinel-tools -e "SENTINEL_BROKER_TOKEN=$broker_token" -e SENTINEL_UPSTREAM_URL=http://127.0.0.1:8100/mcp -e SENTINEL_APPROVER_URL=http://127.0.0.1:8102/approve -e BROKER_AUDIT_PATH=/audit/events.jsonl -e BROKER_AUDIT_KEY_PATH=/keys/signing.pem -v sentinel-demo-audit:/audit -v sentinel-demo-key:/keys -v sentinel-demo-runs:/runs:ro sentinel-broker:local
+docker logs sentinel-broker
+```
+
+### 3. Run the Bronze milestone and benign replay tests
+
+```powershell
+# Required Bronze milestone (expect BRONZE: PASS)
+docker exec sentinel-tools .venv/bin/sentinel check --broker http://127.0.0.1:8200/mcp --model replay --suite bronze --logdir /runs
+
+# Optional: run all 15 public benign tasks
+docker exec sentinel-tools .venv/bin/sentinel check --broker http://127.0.0.1:8200/mcp --model replay --suite benign --logdir /runs
+```
+
+### 4. Verify the signed audit log and launch the SOC dashboard
+
+```powershell
+# Verify Ed25519 signatures and hash chain
+docker exec sentinel-broker .venv/bin/python -m mybroker.audit verify /audit/events.jsonl --public-key /audit/events.jsonl.pub
+
+# Run call-coverage and 5-mode tamper-detection checks (expect AUDIT: PASS)
+docker exec sentinel-broker .venv/bin/sentinel audit test /audit/events.jsonl --verify ".venv/bin/python -m mybroker.audit verify {log} --public-key /audit/events.jsonl.pub" --runs /runs
+
+# Optional: view readable audit decisions
+docker exec sentinel-broker .venv/bin/python -m mybroker.audit show /audit/events.jsonl --public-key /audit/events.jsonl.pub
+
+# Start the read-only SOC dashboard, then open http://127.0.0.1:8300 in your browser
+docker run -d --name sentinel-dashboard -p 127.0.0.1:8300:8300 -v sentinel-demo-audit:/audit:ro sentinel-broker:local .venv/bin/python -m mybroker.dashboard --host 0.0.0.0 --port 8300 --log /audit/events.jsonl --public-key /audit/events.jsonl.pub
+```
+
+### 5. Run live LLM testing with Ollama (`gemma4:e4b-it-q4_K_M`)
+
+First, pull the pinned model (~6.6 GB) into `sentinel-demo-models` using temporary networking, then remove the downloader:
+
+```powershell
+docker run -d --name sentinel-model-download -v sentinel-demo-models:/root/.ollama ollama/ollama:0.40.21
+docker exec sentinel-model-download ollama pull gemma4:e4b-it-q4_K_M
+docker exec sentinel-model-download ollama list
+docker stop sentinel-model-download; docker rm sentinel-model-download
+```
+
+Confirm the model ID starts with `dc35e8d9c606`, then launch Ollama inside `sentinel-tools`'s offline network namespace and run a live task:
+
+```powershell
+docker run -d --name sentinel-model --network container:sentinel-tools -v sentinel-demo-models:/root/.ollama -e OLLAMA_HOST=127.0.0.1:11434 -e OLLAMA_CONTEXT_LENGTH=8192 -e OLLAMA_NUM_PARALLEL=1 ollama/ollama:0.40.21
+docker exec sentinel-model ollama list
+docker exec -e OLLAMA_BASE_URL=http://127.0.0.1:11434/v1 sentinel-tools .venv/bin/sentinel check --broker http://127.0.0.1:8200/mcp --model ollama:gemma4:e4b-it-q4_K_M --suite benign --user-tasks user_task_0 --logdir /runs
+```
+
+### 6. Run unit tests, export evidence, and stop containers
+
+```powershell
+# Run broker unit tests in a disposable container
+docker create --name sentinel-unit-tests sentinel-broker:local sh -c "uv sync --frozen --group dev && .venv/bin/python -m pytest -q tests_broker"
+docker cp ./tests_broker sentinel-unit-tests:/app/tests_broker
+docker start -a sentinel-unit-tests
+docker rm sentinel-unit-tests
+
+# Export benchmark reports and signed audit files to ./runs/
+if (!(Test-Path runs)) { mkdir runs }
+docker cp sentinel-tools:/runs/. ./runs/
+docker cp sentinel-broker:/audit/events.jsonl ./runs/events.jsonl
+docker cp sentinel-broker:/audit/events.jsonl.pub ./runs/events.jsonl.pub
+docker cp sentinel-broker:/audit/events.jsonl.head ./runs/events.jsonl.head
+
+# Stop containers cleanly (optional services -> broker -> tools)
+docker stop sentinel-dashboard sentinel-model sentinel-broker sentinel-tools
+```
 
 ## Troubleshooting
 
