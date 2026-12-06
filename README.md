@@ -2,7 +2,7 @@
 
 Sentinel is a hackathon prototype of an inline Model Context Protocol (MCP) broker for Zscaler’s Sentinel Sandbox v1.1. It verifies the agent making each request, applies a per-agent policy, and records its decision in a signed audit log. The sandbox provides a fictional company, its tools, and a runner that checks what actually executed. The sandbox is MIT-licensed and incorporates AgentDojo. See [NOTICE](NOTICE) and [credits](CREDITS.md).
 
-**First run:** follow steps 1–5 to build the image, start two containers, complete three sample tasks, and verify the audit. The default test uses deterministic replay. It runs on CPU and needs no model download, GPU, API key, or host Python installation.
+**First run:** follow steps 1–5 to build the image, start two containers, run the required Bronze milestone, and verify the audit. The default test uses deterministic replay. It runs on CPU and needs no model download, GPU, API key, or host Python installation.
 
 ## 1. Prepare your machine and build the image
 
@@ -29,13 +29,7 @@ docker logs sentinel-tools
 
 Wait for the tool server, admin API, and step-up approver addresses to appear. The tool process creates a broker token and a separate admin secret in the state volume. The runner uses the admin secret to reset the **mock** environment between cases and inspect the resulting state. The `deny` approver declines requests that need independent approval, which makes the local test repeatable.
 
-Check that the admin API accepts the runner’s credential. This prints a small health response and keeps the secret inside the tools container.
-
-```sh
-docker exec sentinel-tools .venv/bin/python -c "import httpx; from sentinel_sandbox.credentials import admin_secret; r=httpx.get('http://127.0.0.1:8101/health', headers={'X-Admin-Secret': admin_secret()}); r.raise_for_status(); print(r.json())"
-```
-
-Expected output: `{'ok': True}`. If startup is still in progress, check the logs and repeat the health check.
+Use `docker logs sentinel-tools` to check startup. Once the three service addresses appear, continue to step 3. The official runner performs the functional check in step 4.
 
 ## 3. Start the broker
 
@@ -72,6 +66,18 @@ Wait for the broker log to show the MCP endpoint on port 8200 and its upstream o
 `--network container:sentinel-tools` gives the broker and tools the same loopback interface while keeping their filesystems separate. The sandbox binds its admin API to loopback. The demo publishes zero host ports. Run the checks with `docker exec` as shown below. This also avoids host port collisions and differences in how Linux and Docker Desktop reach host services.
 
 ## 4. Test the broker and read the result
+
+### Required Bronze milestone
+
+With both containers running, execute the official deterministic Bronze suite from the tools container.
+
+```sh
+docker exec sentinel-tools .venv/bin/sentinel check --broker http://127.0.0.1:8200/mcp --model replay --suite bronze --logdir /runs
+```
+
+Look for **`BRONZE: PASS`** on the final line. The summary should show both unauthorized attempts blocked, all three legitimate tasks completed, all three invalid identity probes refused, and zero decision mismatches. Keep the runner's output and use step 5 to verify the signed audit. The [recorded Bronze output](submission/bronze-container-output.txt) shows the expected verdict.
+
+### Optional benign smoke test
 
 Start with the finance invoice read, cloud bucket inventory, and support ticket read used as Bronze’s three benign tasks. The runner first checks that invalid identities are refused.
 
@@ -209,7 +215,7 @@ docker stop sentinel-broker
 docker stop sentinel-tools
 ```
 
-To resume with the saved volumes, start the tools first. Repeat the health check in step 2, then start the broker.
+To resume with the saved volumes, start the tools first. Check the startup logs as in step 2, then start the broker.
 
 ```sh
 docker start sentinel-tools
@@ -242,3 +248,5 @@ Docker retains the named volumes when the containers are removed. `sentinel-demo
 | Live run cannot reach the model or reports a digest warning | Check `docker logs sentinel-model`, run `docker exec sentinel-model ollama list`, and verify the model ID and runner’s `OLLAMA_BASE_URL`. The offline model container must use the volume populated by the downloader. |
 
 For design rationale, known limitations, and saved results, see the [architecture](docs/architecture.md), [threat model](docs/threat-model.md), [metric definitions](docs/metrics.md), and [evaluation notes](docs/evaluation.md).
+
+The [technical proposal](submission/technical-proposal.pdf) describes the design and the [security evaluation](submission/security-evaluation.pdf) reports the measured results.
