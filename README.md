@@ -12,8 +12,8 @@ Run these commands from a terminal. The one-line Docker commands work in Bash, Z
 
 ```sh
 docker version
-git clone https://github.com/Jairus25/ZSCALER.git
-cd ZSCALER
+git clone https://github.com/Jairus25/ZeroTrust-AI-Sentinel-TM-5DA4C1D0526.git
+cd ZeroTrust-AI-Sentinel-TM-5DA4C1D0526
 docker build -f Dockerfile.broker -t sentinel-broker:local .
 docker image inspect sentinel-broker:local --format "{{.Id}}"
 ```
